@@ -624,6 +624,7 @@
     let controlsLocked = false;
     let adminUnlocked = false;
     let audioCtx = null;
+    let speechSeq = 0;
     const channel = "BroadcastChannel" in window ? new BroadcastChannel(CHANNEL_NAME) : null;
 
     /* 聖誕雪花背景 */
@@ -785,15 +786,22 @@
     function speakTicket(key, currentNum) {
       if (!("speechSynthesis" in window)) return;
       try {
+        const seq = ++speechSeq;
         window.speechSynthesis.cancel();
         const s = state[key];
         const phrase = key === "b"
           ? `${s.name} ${getSlotInfo(currentNum).label}`
           : `${s.name} ${String(Math.max(0, currentNum)).padStart(2, "0")}`;
-        const utter = new SpeechSynthesisUtterance(phrase);
-        utter.lang = "zh-HK";
-        utter.rate = 1.0;
-        window.speechSynthesis.speak(utter);
+
+        for (let i = 0; i < 5; i++) {
+          const utter = new SpeechSynthesisUtterance(phrase);
+          utter.lang = "zh-HK";
+          utter.rate = 1.0;
+          utter.onstart = () => {
+            if (seq !== speechSeq) window.speechSynthesis.cancel();
+          };
+          window.speechSynthesis.speak(utter);
+        }
       } catch (_) {}
     }
 
