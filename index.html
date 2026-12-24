@@ -140,6 +140,12 @@
       background: var(--gold-soft); color: #7c5812; border-color: var(--gold); font-weight: 600;
     }
     button.sound-off { background: #f3f1ec; color: var(--muted); }
+    button.sound-test {
+      background: #fff; color: var(--b-main); border-color: var(--b-main); font-weight: 600;
+    }
+    button.sound-test:hover:not(:disabled) {
+      background: var(--b-soft);
+    }
 
     /* 後台控制選單 / 鎖定掣 / 4 位數密碼框 */
     .admin-dock {
@@ -527,6 +533,7 @@
         <button data-role="b">控制 B（聖誕樹繪畫）</button>
       </div>
       <button id="toggleSound" class="sound-on" aria-pressed="true">提示聲：開</button>
+      <button id="testSound" class="sound-test" type="button" title="即時試播 Ding-Dong 同廣東話語音">測試聲音</button>
     </div>
   </header>
 
@@ -725,13 +732,13 @@
     const FIREBASE_SYNC_URL = "https://christmasno-6d493-default-rtdb.asia-southeast1.firebasedatabase.app/current_count.json";
     const ADMIN_PIN = "1234"; // 可修改為你嘅 4 位數後台密碼
 
-    const STORAGE_KEY = "xmas_queue_state_v11";
-    const ROLE_STORAGE_KEY = "xmas_queue_role_v11";
-    const HEADER_HIDDEN_KEY = "xmas_queue_header_hidden_v11";
-    const LOCK_STORAGE_KEY = "xmas_queue_locked_v11";
-    const ADMIN_UNLOCK_KEY = "xmas_queue_admin_unlocked_v11";
-    const SESSION_MODE_KEY = "xmas_queue_session_mode_v11";
-    const CHANNEL_NAME = "xmas_queue_sync_v11";
+    const STORAGE_KEY = "xmas_queue_state_v14";
+    const ROLE_STORAGE_KEY = "xmas_queue_role_v14";
+    const HEADER_HIDDEN_KEY = "xmas_queue_header_hidden_v14";
+    const LOCK_STORAGE_KEY = "xmas_queue_locked_v14";
+    const ADMIN_UNLOCK_KEY = "xmas_queue_admin_unlocked_v14";
+    const SESSION_MODE_KEY = "xmas_queue_session_mode_v14";
+    const CHANNEL_NAME = "xmas_queue_sync_v14";
 
     const B_SLOTS = [
       { code: "A", session: "上午", label: "A時段", time: "10:00", full: "上午 · A時段10:00" },
@@ -745,7 +752,7 @@
     ];
 
     const state = {
-      a: { name: "Face painting", prefix: "A", current: 1, prev: null, initial: 1, min: 0, max: 999, updatedAt: null },
+      a: { name: "Face Panting", prefix: "A", current: 1, prev: null, initial: 1, min: 0, max: 999, updatedAt: null },
       b: { name: "聖誕樹繪畫工作坊", prefix: "B", current: 1, prev: null, initial: 1, min: 1, max: B_SLOTS.length, updatedAt: null, sessionMode: "all" }
     };
 
@@ -754,6 +761,7 @@
     let adminUnlocked = false;
     let audioCtx = null;
     let speechSeq = 0;
+    let speechTimer = null;
     const channel = "BroadcastChannel" in window ? new BroadcastChannel(CHANNEL_NAME) : null;
 
     /* 全頁輕量落雪效果 */
@@ -921,6 +929,26 @@
       return audioCtx;
     }
 
+    // 首次點擊或觸碰頁面即自動解鎖音訊，防止大 Mon 瀏覽器靜音
+    function unlockAudioOnGesture() {
+      ensureAudioContext();
+      if ("speechSynthesis" in window) {
+        try { window.speechSynthesis.getVoices(); } catch (_) {}
+      }
+    }
+    window.addEventListener("pointerdown", unlockAudioOnGesture, { once: true, passive: true });
+    window.addEventListener("keydown", unlockAudioOnGesture, { once: true, passive: true });
+
+    function selectVoice(targetLang) {
+      if (!("speechSynthesis" in window)) return null;
+      const voices = window.speechSynthesis.getVoices() || [];
+      if (!voices.length) return null;
+      const exact = voices.find((v) => v.lang && v.lang.toLowerCase() === targetLang.toLowerCase());
+      if (exact) return exact;
+      const prefix = targetLang.split("-")[0].toLowerCase();
+      return voices.find((v) => v.lang && v.lang.toLowerCase().startsWith(prefix)) || null;
+    }
+
     function playDynamicTone(key, currentNum) {
       const ctx = ensureAudioContext();
       if (!ctx) return;
@@ -963,21 +991,36 @@
       if (!("speechSynthesis" in window)) return;
       try {
         const seq = ++speechSeq;
+        if (speechTimer) clearTimeout(speechTimer);
         window.speechSynthesis.cancel();
-        const s = state[key];
-        const phrase = key === "b"
-          ? `${s.name} ${getSlotInfo(currentNum).label}`
-          : `${s.name} ${String(Math.max(0, currentNum)).padStart(2, "0")}`;
 
-        for (let i = 0; i < 5; i++) {
-          const utter = new SpeechSynthesisUtterance(phrase);
-          utter.lang = "zh-HK";
-          utter.rate = 1.0;
-          utter.onstart = () => {
-            if (seq !== speechSeq) window.speechSynthesis.cancel();
-          };
-          window.speechSynthesis.speak(utter);
-        }
+        const s = state[key];
+        const isA = key === "a";
+        const phrase = isA
+          ? `${s.name} ${fmt("a", currentNum)}`
+          : `${s.name} ${getSlotInfo(currentNum).label}`;
+        const targetLang = "zh-HK";
+
+        // 稍候 80ms 先 speak，避免 Chrome/Edge 把啱 cancel() 後嘅語音吞走
+        speechTimer = setTimeout(() => {
+          if (seq !== speechSeq) return;
+          const voice = selectVoice(targetLang);
+          for (let i = 0; i < 5; i++) {
+            const utter = new SpeechSynthesisUtterance(phrase);
+            if (voice) {
+              utter.voice = voice;
+              utter.lang = voice.lang;
+            } else {
+              utter.lang = targetLang;
+            }
+            utter.rate = 1.0;
+            utter.volume = 1.0;
+            utter.onstart = () => {
+              if (seq !== speechSeq) window.speechSynthesis.cancel();
+            };
+            window.speechSynthesis.speak(utter);
+          }
+        }, 80);
       } catch (_) {}
     }
 
@@ -987,8 +1030,8 @@
       void panel.offsetWidth;
       panel.classList.add("alerting");
       if (!soundEnabled) return;
-      playDynamicTone(key, state[key].current);
-      speakTicket(key, state[key].current);
+      try { playDynamicTone(key, state[key].current); } catch (_) {}
+      try { speakTicket(key, state[key].current); } catch (_) {}
     }
 
     function applySessionModeUI(mode) {
@@ -1286,7 +1329,17 @@
       soundBtn.setAttribute("aria-pressed", String(soundEnabled));
       soundBtn.textContent = soundEnabled ? "提示聲：開" : "提示聲：關";
       soundBtn.className = soundEnabled ? "sound-on" : "sound-off";
-      if (soundEnabled) { ensureAudioContext(); playDynamicTone("a", state.a.current); }
+      if (soundEnabled) {
+        ensureAudioContext();
+        playDynamicTone("a", state.a.current);
+        speakTicket("a", state.a.current);
+      }
+    });
+
+    document.getElementById("testSound").addEventListener("click", () => {
+      ensureAudioContext();
+      playDynamicTone("a", state.a.current);
+      speakTicket("a", state.a.current);
     });
 
     if (channel) {
